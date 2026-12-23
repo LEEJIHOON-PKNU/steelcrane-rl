@@ -1,0 +1,15 @@
+data/
+outputs/
+*.npz
+*.pt
+*.onnx
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.ipynb_checkpoints/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
