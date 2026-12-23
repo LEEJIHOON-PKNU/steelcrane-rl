@@ -60,7 +60,8 @@ class EnvConfig:
     timeout_penalty: float = 120.0  # reward lost when the time runs out before landing (02_train_ppo_gpu.py uses 360)
     first_breach_penalty: float = 0.0  # charged once per episode, at the step where the cap is first exceeded
     margin_warn_coef: float = 0.65  # cost per step of being within 28 kW below the cap
-    boost_max_kw: float = float("inf")  # upper base load for the training-only oversampling of high-load states
+    boost_min_kw: float = 320.0  # lower base load for training-only oversampling of tight-headroom states
+    boost_max_kw: float = float("inf")  # upper base load for training-only oversampling of tight-headroom states
     max_steps: int = MAX_STEPS
     dt: float = SIM_DT
     substeps: int = SUBSTEPS
@@ -234,7 +235,7 @@ class SteelCraneIsaacEnv:
         # During training with energy_aware, oversample high-load factory states (35% peak boost)
         # so the policy sees abundant tight-headroom scenarios and masters peak shaving cleanly!
         if self.cfg.split == "train" and self.cfg.energy_aware:
-            high_mask = (self.prof_base_kw >= 320.0) & (self.prof_base_kw < self.cfg.boost_max_kw)
+            high_mask = (self.prof_base_kw >= self.cfg.boost_min_kw) & (self.prof_base_kw < self.cfg.boost_max_kw)
             high_indices = torch.nonzero(high_mask, as_tuple=False).squeeze(-1)
             if high_indices.numel() > 0:
                 boost = torch.rand(n, device=self.device, generator=self.rng) < 0.35
