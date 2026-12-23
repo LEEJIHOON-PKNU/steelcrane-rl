@@ -57,7 +57,10 @@ class EnvConfig:
     domain_rand: bool = True
     energy_aware: bool = True
     peak_cap_kw: float = PLANT_PEAK_CAP_KW
-    timeout_penalty: float = 120.0  # reward lost when the time runs out before landing
+    timeout_penalty: float = 120.0  # reward lost when the time runs out before landing (02_train_ppo_gpu.py uses 360)
+    first_breach_penalty: float = 0.0  # charged once per episode, at the step where the cap is first exceeded
+    margin_warn_coef: float = 0.65  # cost per step of being within 28 kW below the cap
+    boost_max_kw: float = float("inf")  # upper base load for the training-only oversampling of high-load states
     max_steps: int = MAX_STEPS
     dt: float = SIM_DT
     substeps: int = SUBSTEPS
@@ -231,7 +234,7 @@ class SteelCraneIsaacEnv:
         # During training with energy_aware, oversample high-load factory states (35% peak boost)
         # so the policy sees abundant tight-headroom scenarios and masters peak shaving cleanly!
         if self.cfg.split == "train" and self.cfg.energy_aware:
-            high_mask = self.prof_base_kw >= 320.0
+            high_mask = (self.prof_base_kw >= 320.0) & (self.prof_base_kw < self.cfg.boost_max_kw)
             high_indices = torch.nonzero(high_mask, as_tuple=False).squeeze(-1)
             if high_indices.numel() > 0:
                 boost = torch.rand(n, device=self.device, generator=self.rng) < 0.35
@@ -573,7 +576,9 @@ class SteelCraneIsaacEnv:
         self.ep_peak_crane_kw = torch.maximum(self.ep_peak_crane_kw, crane_kw)
         self.ep_peak_total_kw = torch.maximum(self.ep_peak_total_kw, total_kw)
         self.ep_peak_excess_kwh += peak_excess_kw * dt_hr
-        self.ep_peak_breach_steps += (peak_excess_kw > 1.0).long()
+        over_cap = peak_excess_kw > 1.0
+        self.ep_peak_breach_steps += over_cap.long()
+        first_over = over_cap & (self.ep_peak_breach_steps == 1)
 
         # Payload kinematics & obstacle clearance
         px, py, pz = self._payload_pos(self.x, self.y, self.L, self.tx, self.ty)
@@ -638,7 +643,7 @@ class SteelCraneIsaacEnv:
             excess_norm = peak_excess_kw / 15.0
             r_peak = -(4.0 * excess_norm + 5.0 * (excess_norm * excess_norm)).clamp(max=22.0)
             margin_warn = torch.clamp((total_kw - (self.peak_cap_kw - 28.0)) / 28.0, min=0.0, max=1.0)
-            r_peak = r_peak - 0.65 * margin_warn * (crane_kw > 15.0).float()
+            r_peak = r_peak - self.cfg.margin_warn_coef * margin_warn * (crane_kw > 15.0).float() - self.cfg.first_breach_penalty * first_over.float()
         else:
             r_energy = 0.0
             r_peak = 0.0

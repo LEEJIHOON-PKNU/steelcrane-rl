@@ -3,10 +3,15 @@
 Trains one policy on the January-September 2018 factory profiles, with domain randomisation and
 with the energy and peak-cap terms in the reward. October is used to validate it.
 
-Rollout buffers stay on the GPU. The actor-critic network uses residual blocks, bfloat16 autocast
-and large minibatches. Results go to $OUT/<name>, or outputs/train/<name> when OUT is not set.
-"""
+- Many environments, short rollouts and large minibatches; the rollout buffers stay on the GPU.
+- The learning rate follows the clock and is low when the time budget (--budget-s) ends. A slower GPU
+  therefore makes fewer steps in the same time.
+- "best" is the checkpoint with the highest share of validation episodes delivered in time and never over 500 kW.
+- Results go to $OUT/<name>, or outputs/train/<name> when OUT is not set. Every file is written in one piece,
+  so a run that is stopped early leaves usable files.
 
+COMMANDS.md has the commands that trained the published model.
+"""
 from __future__ import annotations
 
 import argparse
@@ -19,463 +24,218 @@ import torch
 import torch.nn as nn
 
 from config import DATA_PROC_DIR, OUTPUTS_DIR
-from controllers import CraneActorCritic, SafeLPathPIDController
+from controllers import CraneActorCritic
 from steel_crane_env import EnvConfig, SteelCraneIsaacEnv
 
-T0 = time.perf_counter()  # process start, for the time budget
+T0 = time.perf_counter()
+DEV = "cuda:0"
+PROFILES = Path(__file__).resolve().parent / "factory_profiles.npz"  # layout of a GPU server job
+if not PROFILES.exists():
+    PROFILES = DATA_PROC_DIR / "factory_profiles.npz"
+now = lambda: time.perf_counter() - T0
+
+
+def save_atomic(obj, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def write_json(obj, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 @torch.inference_mode()
-def evaluate_policy(
-    policy: CraneActorCritic,
-    profiles_path: Path,
-    split: str = "val",
-    num_envs: int = 1024,
-    domain_rand: bool = True,
-    seed: int = 777,
-) -> dict[str, float]:
-    env = SteelCraneIsaacEnv(
-        profiles_path,
-        EnvConfig(
-            num_envs=num_envs,
-            device="cuda:0",
-            split=split,
-            domain_rand=domain_rand,
-            energy_aware=True,
-            seed=seed,
-        ),
-    )
+def evaluate(policy: CraneActorCritic, episodes: int, seed: int) -> dict[str, float]:
+    env = SteelCraneIsaacEnv(PROFILES, EnvConfig(num_envs=episodes, device=DEV, split="val", seed=seed))
     obs = env.reset()
     for _ in range(env.max_steps):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             act = policy.act_deterministic(obs)
-        obs, _, _, _ = env.step(act.float(), auto_reset=False)
-
-    succ = env.ep_success.float()
-    coll = env.ep_collided.float()
-    finish_s = env.ep_finish_step.float() * env.dt
-    succ_mask = env.ep_success
-    succ_time = finish_s[succ_mask].mean().item() if succ_mask.any() else float(env.max_steps * env.dt)
-    high_mask = env.base_kw >= 320.0
-    high_breach = (env.ep_peak_breach_steps[high_mask] > 0).float().mean().item() * 100.0 if high_mask.any() else 0.0
-
-    return {
-        "success_pct": round(succ.mean().item() * 100.0, 2),
-        "collision_pct": round(coll.mean().item() * 100.0, 2),
-        "mean_time_s": round(finish_s.mean().item(), 2),
-        "succ_time_s": round(succ_time, 2),
+        obs, *_ = env.step(act.float(), auto_reset=False)
+    ok, col, br, hi = env.ep_success, env.ep_collided, env.ep_peak_breach_steps > 0, env.base_kw >= 320.0
+    pc = lambda m: round(m.float().mean().item() * 100.0, 2)
+    m = {
+        "all_share_pct": pc(ok & ~br),                 # delivered in time and never over 500 kW, all episodes
+        "high_load_share_pct": pc((ok & ~br)[hi]),     # same, base load >= 320 kW
+        "success_pct": pc(ok),
+        "collision_pct": pc(col),
+        "timeout_pct": pc(~ok & ~col),
+        "mean_time_s": round((env.ep_finish_step.float() * env.dt).mean().item(), 2),
         "max_sway_deg": round(torch.rad2deg(env.ep_max_sway_rad).mean().item(), 2),
-        "net_kwh": round(env.ep_energy_kwh.mean().item(), 4),
-        "regen_kwh": round(env.ep_regen_kwh.mean().item(), 4),
-        "cost_krw": round(env.ep_cost_krw.mean().item(), 2),
-        "peak_crane_kw": round(env.ep_peak_crane_kw.mean().item(), 1),
-        "peak_total_kw": round(env.ep_peak_total_kw.mean().item(), 1),
-        "breach_pct": round((env.ep_peak_breach_steps > 0).float().mean().item() * 100.0, 2),
-        "high_load_breach_pct": round(high_breach, 2),
+        "breach_pct": pc(br),
+        "high_load_breach_pct": pc(br[hi]),
+        "high_load_delivered_pct": pc(ok[hi]),
     }
-
-
-def train_variant(
-    name: str,
-    profiles_path: Path,
-    out_dir: Path,
-    domain_rand: bool,
-    energy_aware: bool,
-    num_envs: int,
-    horizon: int,
-    num_iters: int,
-    width: int,
-    depth: int,
-    num_minibatches: int,
-    ppo_epochs: int,
-    seed: int,
-    gamma: float = 0.996,
-    lr_cap: float = 1.2e-3,
-    timeout_penalty: float = 120.0,
-    budget_s: float = 1e9,
-) -> dict:
-    hparams = {"seed": seed, "gamma": gamma, "lr_cap": lr_cap, "timeout_penalty": timeout_penalty}
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
-
-    env = SteelCraneIsaacEnv(
-        profiles_path,
-        EnvConfig(
-            num_envs=num_envs,
-            device="cuda:0",
-            split="train",
-            domain_rand=domain_rand,
-            energy_aware=energy_aware,
-            seed=seed,
-            timeout_penalty=timeout_penalty,
-        ),
-    )
-
-    policy = CraneActorCritic(
-        obs_dim=env.OBS_DIM, act_dim=env.ACT_DIM, width=width, depth=depth
-    ).to("cuda:0")
-    actor_params = [p for n, p in policy.named_parameters() if ("actor" in n or "log_std" in n)]
-    critic_params = [p for n, p in policy.named_parameters() if "critic" in n]
-    lr = 5.5e-4
-    optimizer = torch.optim.AdamW(
-        [{"params": actor_params, "lr": lr}, {"params": critic_params, "lr": lr * 2.0}],
-        eps=1e-5,
-        weight_decay=1e-5,
-    )
-
-    # Pre-allocated GPU rollout buffers (zero allocations during training!)
-    obs_buf = torch.empty((horizon, num_envs, env.OBS_DIM), device="cuda:0", dtype=torch.float32)
-    raw_act_buf = torch.empty((horizon, num_envs, env.ACT_DIM), device="cuda:0", dtype=torch.float32)
-    logp_buf = torch.empty((horizon, num_envs), device="cuda:0", dtype=torch.float32)
-    rew_buf = torch.empty((horizon, num_envs), device="cuda:0", dtype=torch.float32)
-    term_buf = torch.empty((horizon, num_envs), device="cuda:0", dtype=torch.float32)
-    done_buf = torch.empty((horizon, num_envs), device="cuda:0", dtype=torch.float32)
-    val_buf = torch.empty((horizon, num_envs), device="cuda:0", dtype=torch.float32)
-
-    lam = 0.95
-    clip_eps = 0.2
-    vf_coef = 0.5
-    desired_kl = 0.018
-    critic_warmup_iters = 3
-    batch_size = horizon * num_envs
-    mb_size = batch_size // num_minibatches
-
-    obs = env.reset()
-    # Stagger episode phases cleanly using neutral supervisory VFD (u=0) so EVERY rollout batch
-    # contains lift-off, obstacle-crossing, cruise, and dead-stop landing states uniformly!
-    with torch.no_grad():
-        stagger_blocks = 6
-        chunk = num_envs // stagger_blocks
-        zero_u = torch.zeros((num_envs, env.ACT_DIM), device="cuda:0")
-        for blk in range(stagger_blocks - 1):
-            for _ in range(60):
-                env_act = policy.vfd_policy_to_accel(obs, zero_u)
-                obs, _, _, _ = env.step(env_act, auto_reset=True)
-                policy.obs_norm.update(obs)
-            reset_ids = torch.arange(blk * chunk, (blk + 1) * chunk, device="cuda:0")
-            obs = env.reset(reset_ids)
-
-    history = []
-    best_score = -1e9
-    best_ckpt_path = out_dir / f"{name}_best.pt"
-    t_start = time.perf_counter()
-    total_steps = 0
-
-    for it in range(1, num_iters + 1):
-        # Smoothly anneal entropy bonus for crisp late-stage dead-stop & peak-cap precision
-        prog_frac = (it - 1) / max(1, num_iters - 1)
-        ent_coef = 0.004 * (1.0 - 0.75 * prog_frac)
-
-        # 1) GPU-resident rollout collection (no CPU sync!)
-        with torch.no_grad():
-            for t in range(horizon):
-                obs_buf[t] = obs
-                with torch.autocast("cuda", dtype=torch.bfloat16):
-                    env_act, raw_u, logp, val = policy.act_stochastic(obs)
-                raw_act_buf[t] = raw_u.float()
-                logp_buf[t] = logp.float()
-                val_buf[t] = val.float()
-
-                obs, rew, done, info = env.step(env_act.float(), auto_reset=True)
-                # Scale reward by 0.01 so episode returns sit cleanly in O(1) [-3, +3] for fast critic convergence!
-                rew_buf[t] = rew * 0.01
-                term_buf[t] = info["reached"].float()   # True terminal (dead-stop goal)
-                done_buf[t] = done.float()              # Episode boundary (reached OR timeout)
-
-            # Bootstrap value
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                next_val = policy.forward_critic(obs).float()
-
-            # GAE on GPU (both goal completion and penalized timeout are true episode boundaries!)
-            adv_buf = torch.empty_like(rew_buf)
-            last_gae = torch.zeros(num_envs, device="cuda:0", dtype=torch.float32)
-            for t in reversed(range(horizon)):
-                non_done = 1.0 - done_buf[t]
-                next_v = next_val if t == horizon - 1 else val_buf[t + 1]
-                delta = rew_buf[t] + gamma * next_v * non_done - val_buf[t]
-                last_gae = delta + gamma * lam * non_done * last_gae
-                adv_buf[t] = last_gae
-            ret_buf = adv_buf + val_buf
-
-        total_steps += batch_size
-
-        # Flatten views on GPU
-        b_obs = obs_buf.reshape(batch_size, env.OBS_DIM)
-        b_act = raw_act_buf.reshape(batch_size, env.ACT_DIM)
-        b_logp = logp_buf.reshape(batch_size)
-        b_adv = adv_buf.reshape(batch_size)
-        b_ret = ret_buf.reshape(batch_size)
-        b_val = val_buf.reshape(batch_size)
-        b_adv = (b_adv - b_adv.mean()) / (b_adv.std() + 1e-8)
-
-        # 2) PPO Minibatch Updates (obs_norm stays frozen during epochs for exact on-policy ratio!)
-        kl_accum = torch.zeros((), device="cuda:0")
-        loss_accum = torch.zeros((), device="cuda:0")
-        n_updates = 0
-        warm_critic_only = it <= critic_warmup_iters
-
-        for _ in range(ppo_epochs):
-            perm = torch.randperm(batch_size, device="cuda:0")
-            for start in range(0, batch_size, mb_size):
-                idx = perm[start : start + mb_size]
-                mb_obs = b_obs[idx]
-                mb_act = b_act[idx]
-                mb_old_logp = b_logp[idx]
-                mb_adv = b_adv[idx]
-                mb_ret = b_ret[idx]
-                mb_old_val = b_val[idx]
-
-                optimizer.zero_grad(set_to_none=True)
-                with torch.autocast("cuda", dtype=torch.bfloat16):
-                    new_logp, ent, new_val = policy.evaluate_actions(mb_obs, mb_act)
-                # Compute PPO surrogate & unclipped MSE value losses strictly in FP32!
-                # (Never clip value loss by 0.2 on unnormalized returns, and clip actor/critic grads SEPARATELY!)
-                log_ratio = (new_logp.float() - mb_old_logp).clamp(-8.0, 8.0)
-                ratio = torch.exp(log_ratio)
-
-                vf_loss = 0.5 * (new_val.float() - mb_ret).pow(2).mean()
-
-                if warm_critic_only:
-                    loss = vf_coef * vf_loss
-                else:
-                    pg1 = -mb_adv * ratio
-                    pg2 = -mb_adv * ratio.clamp(1.0 - clip_eps, 1.0 + clip_eps)
-                    pg_loss = torch.maximum(pg1, pg2).mean()
-                    ent_loss = ent.float().mean()
-                    loss = pg_loss + vf_coef * vf_loss - ent_coef * ent_loss
-
-                loss.backward()
-                nn.utils.clip_grad_norm_(actor_params, 0.5)
-                nn.utils.clip_grad_norm_(critic_params, 1.0)
-                optimizer.step()
-
-                with torch.no_grad():
-                    approx_kl = ((ratio - 1.0) - log_ratio).mean()
-                    kl_accum += approx_kl
-                    loss_accum += vf_loss.detach()
-                    n_updates += 1
-
-        # Update running observation normalizer AFTER PPO epochs (consistent for next rollout!)
-        policy.obs_norm.update(b_obs)
-
-        # Adaptive KL LR schedule (active after critic warmup; critic stays at 2x actor LR)
-        mean_kl = (kl_accum / max(1, n_updates)).item()
-        if not warm_critic_only:
-            if mean_kl > desired_kl * 2.0:
-                lr = max(1.0e-4, lr / 1.45)
-            elif mean_kl < desired_kl * 0.5:
-                lr = min(lr_cap, lr * 1.18)
-            optimizer.param_groups[0]["lr"] = lr
-            optimizer.param_groups[1]["lr"] = lr * 2.0
-
-        # Periodic validation & logging (avoids excessive CPU sync)
-        eval_interval = max(10, num_iters // 10)
-        out_of_time = time.perf_counter() - T0 > budget_s
-        if it == 1 or it % eval_interval == 0 or it == num_iters or out_of_time:
-            elapsed = time.perf_counter() - t_start
-            sps = total_steps / max(elapsed, 1e-6)
-            mean_rew = rew_buf.mean().item()
-            val_metrics = evaluate_policy(
-                policy, profiles_path, split="val", num_envs=1024, domain_rand=True, seed=777
-            )
-            # Composite model selection score on held-out October validation data
-            val_score = (
-                3.0 * val_metrics["success_pct"]
-                - 8.0 * val_metrics["collision_pct"]
-                - 2.8 * val_metrics["mean_time_s"]
-                - (2.0 * val_metrics["high_load_breach_pct"] if energy_aware else 0.0)
-                - 1.2 * val_metrics["max_sway_deg"]
-            )
-            is_best = val_score > best_score
-            best_score = max(best_score, val_score)
-            # keep every evaluated checkpoint, not only the best one
-            for ckpt_path in [out_dir / f"{name}_it{it:03d}.pt"] + ([best_ckpt_path] if is_best else []):
-                torch.save(
-                    {
-                        "name": name,
-                        "iter": it,
-                        "total_steps": total_steps,
-                        "width": width,
-                        "depth": depth,
-                        "domain_rand": domain_rand,
-                        "energy_aware": energy_aware,
-                        "state_dict": policy.state_dict(),
-                        "val_metrics": val_metrics,
-                        "hparams": hparams,
-                    },
-                    ckpt_path,
-                )
-
-            rec = {
-                "iter": it,
-                "steps_m": round(total_steps / 1e6, 2),
-                "elapsed_s": round(elapsed, 1),
-                "sps_k": round(sps / 1e3, 1),
-                "mean_step_rew": round(mean_rew, 4),
-                "kl": round(mean_kl, 5),
-                "lr": round(lr, 6),
-                "std": [round(v, 3) for v in policy.log_std.detach().clamp(-2.5, -0.15).exp().tolist()],
-                "val_score": round(val_score, 2),
-                **val_metrics,
-            }
-            history.append(rec)
-            (out_dir / "history.json").write_text(json.dumps({"name": name, "hparams": hparams, "history": history}, indent=2), encoding="utf-8")
-            mean_vf = (loss_accum / max(1, n_updates)).item()
-            print(
-                f"[{name:12s}] it={it:3d}/{num_iters} ({total_steps/1e6:5.1f}M steps, {sps/1e6:4.2f}M/s) "
-                f"| vf={mean_vf:.4f} kl={mean_kl:.4f} "
-                f"| val succ={val_metrics['success_pct']:5.1f}% coll={val_metrics['collision_pct']:4.1f}% "
-                f"t={val_metrics['mean_time_s']:5.2f}s sway={val_metrics['max_sway_deg']:4.2f}deg "
-                f"pkTot={val_metrics['peak_total_kw']:5.1f}kW hiBreach={val_metrics['high_load_breach_pct']:5.1f}% score={val_score:6.1f} | {time.perf_counter() - T0:.0f}s",
-                flush=True,
-            )
-            if out_of_time:
-                print(f"[{name}] time budget reached at iteration {it}", flush=True)
-                break
-
-    # Also save final checkpoint
-    torch.save(
-        {
-            "name": name,
-            "iter": it,
-            "total_steps": total_steps,
-            "width": width,
-            "depth": depth,
-            "domain_rand": domain_rand,
-            "energy_aware": energy_aware,
-            "state_dict": policy.state_dict(),
-            "val_metrics": history[-1],
-            "hparams": hparams,
-        },
-        out_dir / f"{name}_final.pt",
-    )
-
-    elapsed_tot = time.perf_counter() - t_start
-    return {
-        "name": name,
-        "domain_rand": domain_rand,
-        "energy_aware": energy_aware,
-        "num_envs": num_envs,
-        "horizon": horizon,
-        "num_iters": num_iters,
-        "iters_done": it,
-        "hparams": hparams,
-        "total_steps": total_steps,
-        "elapsed_s": round(elapsed_tot, 1),
-        "avg_sps": round(total_steps / max(elapsed_tot, 1e-6), 0),
-        "best_val": torch.load(best_ckpt_path, weights_only=False)["val_metrics"],
-        "history": history,
-    }
+    m["composite"] = round(3.0 * m["success_pct"] - 8.0 * m["collision_pct"] - 2.8 * m["mean_time_s"]
+                           - 2.0 * m["high_load_breach_pct"] - 1.2 * m["max_sway_deg"], 2)
+    return m
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--smoke", action="store_true", help="Quick 12-iter smoke & GPU util test")
-    parser.add_argument("--iters", type=int, default=220)
-    parser.add_argument("--envs", type=int, default=16384)
-    parser.add_argument("--horizon", type=int, default=64)
-    parser.add_argument("--width", type=int, default=768)
-    parser.add_argument("--depth", type=int, default=3)
-    parser.add_argument("--minibatches", type=int, default=16)
-    parser.add_argument("--epochs", type=int, default=6)
-    parser.add_argument("--name", default="ppo_eco_safe")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--gamma", type=float, default=0.996)
-    parser.add_argument("--lr-cap", type=float, default=1.2e-3)
-    parser.add_argument("--timeout-penalty", type=float, default=120.0)
-    parser.add_argument("--budget-s", type=float, default=1e9, help="stop cleanly this many seconds after process start")
-    args = parser.parse_args()
+    p = argparse.ArgumentParser()
+    p.add_argument("--name", required=True)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--envs", type=int, default=65536)
+    p.add_argument("--horizon", type=int, default=32)
+    p.add_argument("--minibatch", type=int, default=65536)
+    p.add_argument("--epochs", type=int, default=3)
+    p.add_argument("--width", type=int, default=384)
+    p.add_argument("--depth", type=int, default=2)
+    p.add_argument("--gamma", type=float, default=0.999)
+    p.add_argument("--timeout-penalty", type=float, default=360.0)
+    p.add_argument("--lr-cap", type=float, default=1.2e-3)
+    p.add_argument("--lr-end", type=float, default=3e-5)
+    p.add_argument("--budget-s", type=float, required=True, help="clean stop this many seconds after start")
+    p.add_argument("--eval-every-s", type=float, default=140.0)
+    p.add_argument("--eval-episodes", type=int, default=8192)
+    p.add_argument("--eval-seed", type=int, default=5001)
+    a = p.parse_args()
 
-    assert torch.cuda.device_count() == 1, f"Expected exactly 1 visible GPU, got {torch.cuda.device_count()}"
+    assert torch.cuda.device_count() == 1, f"expected one visible GPU, got {torch.cuda.device_count()}"
     torch.set_float32_matmul_precision("high")
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    out = Path(os.environ.get("OUT", OUTPUTS_DIR / "train")) / a.name
+    out.mkdir(parents=True, exist_ok=True)
+    gpu = torch.cuda.get_device_properties(0)
+    torch.manual_seed(a.seed)
+    torch.cuda.manual_seed_all(a.seed)
 
-    out_dir = Path(os.environ.get("OUT", OUTPUTS_DIR / "train")) / args.name
-    out_dir.mkdir(parents=True, exist_ok=True)
-    profiles_path = Path(__file__).resolve().parent / "factory_profiles.npz"  # layout of a GPU server job
-    if not profiles_path.exists():
-        profiles_path = DATA_PROC_DIR / "factory_profiles.npz"
+    env = SteelCraneIsaacEnv(PROFILES, EnvConfig(num_envs=a.envs, device=DEV, split="train", domain_rand=True,
+                                                 energy_aware=True, seed=a.seed, timeout_penalty=a.timeout_penalty))
+    policy = CraneActorCritic(obs_dim=env.OBS_DIM, act_dim=env.ACT_DIM, width=a.width, depth=a.depth).to(DEV)
+    actor = [q for n, q in policy.named_parameters() if "actor" in n or "log_std" in n]
+    critic = [q for n, q in policy.named_parameters() if "critic" in n]
+    lr = 5.5e-4
+    opt = torch.optim.AdamW([{"params": actor, "lr": lr}, {"params": critic, "lr": 2 * lr}], eps=1e-5, weight_decay=1e-5)
 
-    props = torch.cuda.get_device_properties(0)
-    print(f"GPU: {props.name} ({props.total_memory / 1e9:.2f} GB) | torch {torch.__version__}", flush=True)
+    H, N = a.horizon, a.envs
+    batch = H * N
+    obs_b = torch.empty((H, N, env.OBS_DIM), device=DEV)
+    act_b = torch.empty((H, N, env.ACT_DIM), device=DEV)
+    logp_b, rew_b, done_b, val_b, adv_b = (torch.empty((H, N), device=DEV) for _ in range(5))
+    gamma, lam, clip, vf_coef, desired_kl, warmup = a.gamma, 0.95, 0.2, 0.5, 0.018, 3
 
-    if args.smoke:
-        res = train_variant(
-            name="ppo_eco_safe",
-            profiles_path=profiles_path,
-            out_dir=out_dir,
-            domain_rand=True,
-            energy_aware=True,
-            num_envs=args.envs,
-            horizon=args.horizon,
-            num_iters=args.iters,
-            width=args.width,
-            depth=args.depth,
-            num_minibatches=args.minibatches,
-            ppo_epochs=args.epochs,
-            seed=42,
-        )
-        max_mem_gb = torch.cuda.max_memory_allocated() / 1e9
-        res["max_allocated_gb"] = round(max_mem_gb, 2)
-        (out_dir / "smoke_summary.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
-        print(f"SMOKE DONE | max_allocated={max_mem_gb:.2f} GB | avg_sps={res['avg_sps']/1e6:.2f}M steps/s", flush=True)
-        return
+    obs = env.reset()
+    with torch.no_grad():  # stagger episode phases with the neutral supervisor
+        blocks, zero = 6, torch.zeros((N, env.ACT_DIM), device=DEV)
+        for blk in range(blocks - 1):
+            for _ in range(60):
+                obs, *_ = env.step(policy.vfd_policy_to_accel(obs, zero), auto_reset=True)
+                policy.obs_norm.update(obs)
+            obs = env.reset(torch.arange(blk * (N // blocks), (blk + 1) * (N // blocks), device=DEV))
 
-    # One PPO policy (SteelCrane PPO), compared against the industrial L-path LQR controller
-    variants = [
-        (args.name, True, True, args.seed),
-    ]
-    all_summaries = {
-        "gpu_name": props.name,
-        "gpu_vram_gb": round(props.total_memory / 1e9, 2),
-        "torch_version": torch.__version__,
-        "hyperparams": {
-            "num_envs": args.envs,
-            "horizon": args.horizon,
-            "num_iters": args.iters,
-            "width": args.width,
-            "depth": args.depth,
-            "minibatches": args.minibatches,
-            "ppo_epochs": args.epochs,
-            "batch_size": args.envs * args.horizon,
-            "minibatch_size": (args.envs * args.horizon) // args.minibatches,
-        },
-        "variants": {},
-    }
+    config = {**vars(a), "batch": batch, "updates_per_iter": a.epochs * -(-batch // a.minibatch)}
+    summary = {"gpu_name": gpu.name, "gpu_vram_gb": round(gpu.total_memory / 1e9, 2), "torch_version": torch.__version__,
+               "hyperparams": config, "variants": {}}
+    history: list[dict] = []
+    best = -1.0
+    steps = it = 0
+    t_train = now()
+    next_eval, next_latest = t_train + a.eval_every_s / 2, t_train + 60.0
+    mark_t, mark_steps = t_train, 0
+    print(f"[{a.name}] {gpu.name} torch {torch.__version__} | {config} | ready after {t_train:.0f}s", flush=True)
 
-    for name, dr, ea, sd in variants:
-        print(f"\n========== TRAINING {name} (DR={dr}, EnergyAware={ea}) ==========", flush=True)
-        summary = train_variant(
-            name=name,
-            profiles_path=profiles_path,
-            out_dir=out_dir,
-            domain_rand=dr,
-            energy_aware=ea,
-            num_envs=args.envs,
-            horizon=args.horizon,
-            num_iters=args.iters,
-            width=args.width,
-            depth=args.depth,
-            num_minibatches=args.minibatches,
-            ppo_epochs=args.epochs,
-            seed=sd,
-            gamma=args.gamma,
-            lr_cap=args.lr_cap,
-            timeout_penalty=args.timeout_penalty,
-            budget_s=args.budget_s,
-        )
-        all_summaries["variants"][name] = summary
-        # Incremental save after each variant finishes
-        (out_dir / "training_summary.json").write_text(
-            json.dumps(all_summaries, indent=2), encoding="utf-8"
-        )
+    def checkpoint(metrics: dict | None) -> dict:
+        return {"name": a.name, "iter": it, "total_steps": steps, "width": a.width, "depth": a.depth, "domain_rand": True,
+                "energy_aware": True, "state_dict": policy.state_dict(), "val_metrics": metrics, "hparams": config}
 
-    all_summaries["max_allocated_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
-    (out_dir / "training_summary.json").write_text(
-        json.dumps(all_summaries, indent=2), encoding="utf-8"
-    )
-    print(f"\nALL VARIANTS COMPLETE | max_allocated={all_summaries['max_allocated_gb']:.2f} GB", flush=True)
+    while True:
+        it += 1
+        prog = min(1.0, max(0.0, (now() - t_train) / (a.budget_s - t_train)))
+        ent_coef = 0.004 * (1.0 - 0.9 * prog)
+        lr_now = min(lr, a.lr_cap + (a.lr_end - a.lr_cap) * prog)
+        opt.param_groups[0]["lr"], opt.param_groups[1]["lr"] = lr_now, 2 * lr_now
+
+        with torch.no_grad():
+            for t in range(H):
+                obs_b[t] = obs
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    env_act, raw_u, logp, val = policy.act_stochastic(obs)
+                act_b[t], logp_b[t], val_b[t] = raw_u.float(), logp.float(), val.float()
+                obs, rew, done, _ = env.step(env_act.float(), auto_reset=True)
+                rew_b[t] = rew * 0.01
+                done_b[t] = done.float()
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                next_val = policy.forward_critic(obs).float()
+            gae = torch.zeros(N, device=DEV)
+            for t in reversed(range(H)):
+                live = 1.0 - done_b[t]
+                nv = next_val if t == H - 1 else val_b[t + 1]
+                gae = rew_b[t] + gamma * nv * live - val_b[t] + gamma * lam * live * gae
+                adv_b[t] = gae
+            ret_b = adv_b + val_b
+        steps += batch
+
+        f_obs, f_act = obs_b.reshape(batch, -1), act_b.reshape(batch, -1)
+        f_logp, f_ret = logp_b.reshape(batch), ret_b.reshape(batch)
+        f_adv = adv_b.reshape(batch)
+        f_adv = (f_adv - f_adv.mean()) / (f_adv.std() + 1e-8)
+        kl_sum, vf_sum, n_upd = torch.zeros((), device=DEV), torch.zeros((), device=DEV), 0
+        for _ in range(a.epochs):
+            perm = torch.randperm(batch, device=DEV)
+            for s in range(0, batch, a.minibatch):
+                idx = perm[s:s + a.minibatch]
+                opt.zero_grad(set_to_none=True)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    new_logp, ent, new_val = policy.evaluate_actions(f_obs[idx], f_act[idx])
+                log_ratio = (new_logp.float() - f_logp[idx]).clamp(-8.0, 8.0)
+                ratio = torch.exp(log_ratio)
+                vf_loss = 0.5 * (new_val.float() - f_ret[idx]).pow(2).mean()
+                loss = vf_coef * vf_loss
+                if it > warmup:
+                    adv = f_adv[idx]
+                    loss = loss + torch.maximum(-adv * ratio, -adv * ratio.clamp(1 - clip, 1 + clip)).mean() - ent_coef * ent.float().mean()
+                loss.backward()
+                nn.utils.clip_grad_norm_(actor, 0.5)
+                nn.utils.clip_grad_norm_(critic, 1.0)
+                opt.step()
+                with torch.no_grad():
+                    kl_sum += ((ratio - 1.0) - log_ratio).mean()
+                    vf_sum += vf_loss.detach()
+                    n_upd += 1
+        policy.obs_norm.update(f_obs)
+        kl = (kl_sum / n_upd).item()
+        if it > warmup:
+            if kl > 2.0 * desired_kl:
+                lr = max(1.0e-4, lr_now / 1.45)
+            elif kl < 0.5 * desired_kl:
+                lr = min(a.lr_cap, lr * 1.18)
+
+        t = now()
+        stop = t > a.budget_s
+        if it in (2, 5, 10) or it % 20 == 0:
+            sps = (steps - mark_steps) / (t - mark_t)
+            mark_t, mark_steps = t, steps
+            std = policy.log_std.detach().clamp(-2.5, -0.15).exp().mean().item()
+            print(f"[{a.name}] it={it:4d} {steps/1e6:7.1f}M steps {sps/1e6:5.2f}M/s | rew={rew_b.mean().item():+.4f} "
+                  f"vf={(vf_sum/n_upd).item():.3f} kl={kl:.4f} lr={lr_now:.1e} std={std:.2f} | {t:.0f}s", flush=True)
+        if t > next_latest or stop:
+            save_atomic({**checkpoint(None), "optimizer": opt.state_dict(), "lr": lr}, out / f"{a.name}_latest.pt")
+            next_latest = t + 60.0
+        if t > next_eval or stop:
+            m = evaluate(policy, a.eval_episodes, a.eval_seed)
+            ck = checkpoint(m)
+            save_atomic(ck, out / f"{a.name}_it{it:04d}.pt")
+            if m["all_share_pct"] > best:
+                best = m["all_share_pct"]
+                save_atomic(ck, out / f"{a.name}_best.pt")
+            history.append({"iter": it, "steps_m": round(steps / 1e6, 1), "elapsed_s": round(t, 1), "kl": round(kl, 5),
+                            "lr": round(lr_now, 7), "mean_step_rew": round(rew_b.mean().item(), 4), **m})
+            best_rec = max(history, key=lambda h: h["all_share_pct"])
+            summary["variants"][a.name] = {"name": a.name, "num_envs": N, "horizon": H, "iters_done": it, "total_steps": steps,
+                                           "elapsed_s": round(now(), 1), "best_val": best_rec, "history": history}
+            summary["max_allocated_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
+            write_json(summary, out / "training_summary.json")
+            print(f"[{a.name}] EVAL it={it} {steps/1e6:.0f}M | share all={m['all_share_pct']:.2f}% high={m['high_load_share_pct']:.1f}% "
+                  f"| succ={m['success_pct']:.2f}% coll={m['collision_pct']:.2f}% t={m['mean_time_s']:.2f}s hiBreach={m['high_load_breach_pct']:.1f}% "
+                  f"composite={m['composite']:.1f} | best {best:.2f}% | {now():.0f}s", flush=True)
+            next_eval = t + a.eval_every_s
+            mark_t, mark_steps = now(), steps
+        if stop:
+            break
+    print(f"[{a.name}] DONE {it} iterations, {steps/1e6:.0f}M steps, best all-episode share {best:.2f}%", flush=True)
 
 
 if __name__ == "__main__":

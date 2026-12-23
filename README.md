@@ -18,19 +18,19 @@
 
 ## 결과
 
-학교 GPU 서버(RTX 6000 Ada)에서 4,325만 스텝을 학습한 모델입니다. 학습에 쓰지 않은 11, 12월 전력 기록으로 2,048회씩 시뮬레이션했습니다.
+학교 GPU 서버(RTX 6000 Ada)에서 약 9억 9,400만 스텝을 학습한 모델입니다. 학습에 쓰지 않은 11, 12월 전력 기록으로 2,048회씩 시뮬레이션했습니다.
 
 | 지표 | LQR | 강화학습 |
 |---|---:|---:|
-| 34초 안에 500kW를 넘기지 않고 이송 완료 | 93.4% | **97.0%** |
-| 위와 같은 지표, 고부하 112회 | 8.9% | **48.2%** |
-| 평균 이송 시간 | 29.7초 | **23.2초** |
-| 이송 중 최대 흔들림 (평균) | 10.7° | **7.9°** |
-| 34초 안에 이송 완료 | **100.0%** | 98.5% |
-| 위와 같은 지표, 고부하 112회 | **100.0%** | 75.9% |
-| 장애물 충돌 | **0회** | 4회 |
+| 34초 안에 500kW를 넘기지 않고 이송 완료 | 93.4% | **98.0%** |
+| 위와 같은 지표, 고부하 112회 | 8.9% | **67.0%** |
+| 평균 이송 시간 | 29.7초 | **21.9초** |
+| 이송 중 최대 흔들림 (평균) | 10.7° | **6.8°** |
+| 34초 안에 이송 완료 | **100.0%** | 98.9% |
+| 위와 같은 지표, 고부하 112회 | **100.0%** | 81.3% |
+| 장애물 충돌 | 0회 | 0회 |
 
-고부하는 공장 전력이 이미 320kW 이상인 경우입니다. 강화학습은 전력 상한을 더 잘 지키지만, 고부하에서는 네 번에 한 번꼴로 시간 안에 끝내지 못합니다. 따로 시험한 가장 어려운 장면(420kW, 21톤)에서도 34초 안에 도착하지 못했습니다([영상](animations/surge_lqr_vs_ppo_3d.gif)).
+고부하는 공장 전력이 이미 320kW 이상인 경우입니다. 강화학습은 전력 상한을 더 잘 지키지만, 고부하에서는 다섯 번에 한 번꼴로 시간 안에 끝내지 못합니다. 따로 시험한 가장 어려운 장면(420kW, 21톤)에서는 32.9초에 도착했지만 전력이 최대 506kW로 상한을 조금 넘었습니다([영상](animations/surge_lqr_vs_ppo_3d.gif)).
 
 ## 시작하기
 
@@ -39,10 +39,12 @@
 ```bash
 pip install numpy pandas matplotlib pillow
 python -X utf8 01_prepare_factory_data.py
-python -X utf8 02_train_ppo_gpu.py --gamma 0.999 --timeout-penalty 360 --envs 6144 --iters 110 --width 384 --depth 2 --minibatches 8 --epochs 4
-python -X utf8 03_evaluate_and_roi.py --ckpt outputs/train/ppo_eco_safe/ppo_eco_safe_it110.pt
+python -X utf8 02_train_ppo_gpu.py --name ppo_eco_safe --seed 42 --budget-s 3520 --eval-every-s 240
+python -X utf8 03_evaluate_and_roi.py --ckpt outputs/train/ppo_eco_safe
 python -X utf8 06_build_dashboard.py
 ```
+
+학습은 약 한 시간 걸립니다. 공개된 모델을 고른 방법과 메모리가 8GB인 GPU에서 쓰는 명령은 [COMMANDS.md](COMMANDS.md)에 있습니다.
 
 데이터 출처: 광양 대우스틸의 2018년 전력 기록, V E, Shin, Cho (2021), [Steel Industry Energy Consumption](https://doi.org/10.24432/C52G8C), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 15분 전력량을 kW로 바꿔 썼습니다.
 
