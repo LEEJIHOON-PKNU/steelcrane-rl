@@ -550,7 +550,7 @@
         </div>
       </div>
 
-      <!-- TAB B: NVIDIA ISAAC SIM 5.0 RTX RENDER -->
+      <!-- TAB B: ISAAC SIM CLIP -->
       <div id="panel-rtx" class="stage-panel hidden">
         <div class="rtx-panel" id="rtx-stage-body"></div>
       </div>
@@ -1092,7 +1092,7 @@ function renderRTXTab() {
 
   if (!media.length) {
     body.innerHTML = '<div class="rtx-empty"><strong>Isaac Sim 영상 준비 중</strong></div>';
-    return false;
+    return;
   }
 
   const engine = (meta.engine || 'NVIDIA Isaac Sim').split(',')[0];
@@ -1121,7 +1121,6 @@ function renderRTXTab() {
       };
     });
   }
-  return true;
 }
 
 // ============================================================
@@ -1211,10 +1210,10 @@ function initUI() {
   ].join('');
 
   // 2) TABS & SCENARIO PILLS
-  const hasRTX = renderRTXTab();
+  renderRTXTab();
   document.getElementById('tab-sim').onclick = () => setTab('sim');
   document.getElementById('tab-rtx').onclick = () => setTab('rtx');
-  setTab(hasRTX ? 'rtx' : 'sim');
+  setTab('sim');  // also when there is a clip: the graphs only play along with the 3D comparison
 
   const pillBox = document.getElementById('scenario-pills');
   CLEAN_SCENARIOS.forEach((sc, idx) => {

@@ -1,11 +1,12 @@
-"""Isaac-style GPU-vectorized 5-DOF Coupled Steelworks Overhead Crane Physics Simulator.
+"""GPU-vectorized 5-DOF overhead crane simulator, written in PyTorch.
 
-Architecture mirrors NVIDIA Isaac Lab DirectRLEnv:
-- Zero-copy GPU-resident batched tensors for N parallel factory halls (1 to 32,768+).
+All crane physics is computed here, without Isaac Sim, Isaac Lab or PhysX. Only the code structure
+follows Isaac Lab's DirectRLEnv.
+- Batched tensors for N parallel factory halls stay on the GPU.
 - 4th-order Runge-Kutta (RK4) integration of nonlinear coupled Euler-Lagrange
   bridge-trolley-hoist + 3D spherical pendulum payload dynamics.
-- Calibrated directly from real UCI #851 DAEWOO Steel Co. Ltd (Gwangyang, Korea)
-  15-minute factory power, load type, CO2, and KEPCO TOU tariff telemetry.
+- Factory power and load type are the 15-minute records of UCI #851 (DAEWOO Steel Co. Ltd, Gwangyang,
+  Korea). Crane data, hall layout, coil masses and tariffs are assumptions.
 """
 
 from __future__ import annotations
@@ -245,7 +246,7 @@ class SteelCraneIsaacEnv:
         self.tou_krw[env_ids] = tou_krw
         self.load_id[env_ids] = load_id
 
-        # Calibrate coil mass from real factory Load_Type (Light: 6-12t, Medium: 11-18t, Max: 16-22t)
+        # Draw an assumed coil mass for the recorded Load_Type (Light: 6-12t, Medium: 11-18t, Max: 16-22t)
         u_m = torch.rand(n, device=self.device, generator=self.rng)
         mass = torch.where(
             load_id == 0,

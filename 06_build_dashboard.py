@@ -597,7 +597,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- TAB B: NVIDIA ISAAC SIM 5.0 RTX RENDER -->
+      <!-- TAB B: ISAAC SIM CLIP -->
       <div id="panel-rtx" class="stage-panel hidden">
         <div class="rtx-panel" id="rtx-stage-body"></div>
       </div>
@@ -1139,7 +1139,7 @@ function renderRTXTab() {
 
   if (!media.length) {
     body.innerHTML = '<div class="rtx-empty"><strong>Isaac Sim 영상 준비 중</strong></div>';
-    return false;
+    return;
   }
 
   const engine = (meta.engine || 'NVIDIA Isaac Sim').split(',')[0];
@@ -1168,7 +1168,6 @@ function renderRTXTab() {
       };
     });
   }
-  return true;
 }
 
 // ============================================================
@@ -1258,10 +1257,10 @@ function initUI() {
   ].join('');
 
   // 2) TABS & SCENARIO PILLS
-  const hasRTX = renderRTXTab();
+  renderRTXTab();
   document.getElementById('tab-sim').onclick = () => setTab('sim');
   document.getElementById('tab-rtx').onclick = () => setTab('rtx');
-  setTab(hasRTX ? 'rtx' : 'sim');
+  setTab('sim');  // also when there is a clip: the graphs only play along with the 3D comparison
 
   const pillBox = document.getElementById('scenario-pills');
   CLEAN_SCENARIOS.forEach((sc, idx) => {
@@ -1511,7 +1510,7 @@ def validate_html(html: str, out_path: Path, expect_rtx_gif: bool = False) -> di
 
     ui_only = re.sub(r'<script id="appDataJson" type="application/json">.*?</script>', "", html, flags=re.DOTALL)
     assert "~" not in ui_only, "Found tilde '~' in UI text — use '–' or '에서'!"
-    assert not re.search(r"Isaac Sim \d", ui_only), "Isaac Sim version hard-coded in the page: read it from the render metadata!"
+    assert not re.search(r"Isaac Sim \d", ui_only, flags=re.IGNORECASE), "Isaac Sim version hard-coded in the page: read it from the render metadata!"
     print("  [PASS] Naming ('광양 대우스틸'), no night-time scenario, 2-controller hygiene & zero-tilde UI verified.")
 
     assert html.count("<script") == html.count("</script>"), "Unbalanced <script> tags!"
@@ -1565,7 +1564,7 @@ const mkCtx = () => new Proxy({}, {
 const makeEl = (id) => ({
   id, value: '0', innerHTML: '', textContent: '', dataset: { mi: '0' },
   style: {}, width: 640, height: 320,
-  classList: { add() {}, remove() {}, toggle() {} },
+  classList: { flags: {}, add() {}, remove() {}, toggle(name, on) { this.flags[name] = on; } },
   getBoundingClientRect: () => ({ width: 640, height: 320 }),
   getContext: mkCtx,
   appendChild() {},
@@ -1591,6 +1590,7 @@ global.window = { devicePixelRatio: 1, addEventListener() {} };
 let rafCb = null;
 global.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
 new Function(jsCode)();
+const opensOn3D = getEl('panel-sim').classList.flags.hidden === false;
 if (typeof getEl('tab-sim').onclick === 'function') getEl('tab-sim').onclick();
 if (typeof getEl('btn-reset-cam').onclick === 'function') getEl('btn-reset-cam').onclick();
 if (typeof rafCb === 'function') rafCb(120);
@@ -1606,6 +1606,7 @@ console.log(JSON.stringify({
   table: getEl('summary-table').innerHTML,
   aiCycle: getEl('right-cycle-pill').textContent,
   isaacTab: getEl('rtx-stage-body').innerHTML,
+  opensOn3D,
 }));
 """
         with tempfile.TemporaryDirectory() as td:
@@ -1812,7 +1813,8 @@ def run_mock_test() -> None:
         page = validate_html(html_rtx, html_rtx_path, expect_rtx_gif=True)
         if page:
             assert "NVIDIA Isaac Sim 9.9.0<" in page["isaacTab"], f"The render's version is not shown: {page['isaacTab'][-400:]}"
-            print("  [PASS] The Isaac Sim tab shows the version from the render's metadata.")
+            assert page["opensOn3D"], "The page must open on the 3D comparison, also when there is a clip"
+            print("  [PASS] The Isaac Sim tab shows the version from the render's metadata, and the page opens on the 3D comparison.")
 
         print("\n[Case 3/3] Testing an AI that is worse at everything: nothing may look like an improvement...")
         html_worse_path = td_path / "_mock_ai_worse.html"

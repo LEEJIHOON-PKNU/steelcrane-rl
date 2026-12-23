@@ -1,6 +1,6 @@
 """Step 5: Render publication-grade 3D perspective side-by-side GIF animations & keyframe snapshots.
 
-Generates standalone 2-way comparison animations from the real physics trajectories in eval_bundle.json
+Generates standalone 2-way comparison animations from the simulated trajectories in eval_bundle.json
 comparing Industrial L-Path LQR PLC (left) vs SteelCrane PPO (right):
   1. animations/crane_lqr_vs_ppo_3d.gif       (On-Peak 385 kW · 20t coil, Gwangyang DAEWOO Steel UCI #851)
   2. animations/surge_lqr_vs_ppo_3d.gif       (Extreme Surge 420 kW · 21t coil + EAF updraft)

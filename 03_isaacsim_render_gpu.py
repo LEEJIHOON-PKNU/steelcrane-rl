@@ -1,14 +1,15 @@
-"""Step 3 (GPU Server): REAL NVIDIA Isaac Sim 5.0 Headless RTX Ray-Traced 3D Physics & Animation.
+"""Step 3: Draw both controllers' movements as a side-by-side clip with NVIDIA Isaac Sim (headless RTX).
 
-Runs on the school GPU server (RTX 6000 Ada 48GB RT Cores) directly inside the isolated Isaac Sim 5.0 venv:
-1. Boots NVIDIA Isaac Sim 5.0 (`SimulationApp({"headless": True, "renderer": "RayTracedLighting"})`)
-2. Builds the full 36m x 22m x 14m Steelworks Crane Hall in OpenUSD + PhysX 5 with procedural
-   UsdPreviewSurface PBR metallic/emissive materials (zero external Nucleus dependency!).
-3. Simulates and captures side-by-side RTX Ray-Traced 3D frames comparing:
-     - Left : Industrial L-Path LQR PLC (baseline)
-     - Right: SteelCrane PPO
-   under the real held-out Gwangyang DAEWOO Steel On-Peak condition (385 kW base, 20t coil).
-4. Saves real Isaac Sim RTX-rendered animated GIF, high-res PNG keyframes, and verification metadata to $OUT.
+Status: no clip exists yet. Isaac Sim 5.0 crashed on the school GPU server before the first frame.
+
+Isaac Sim only draws. The crane movement, coil sway and power are computed beforehand by our own PyTorch
+simulator (steel_crane_env.py). This script then sets the objects to those positions, frame by frame;
+Isaac's physics engine is not used.
+
+1. rollout_for_isaac() computes the LQR and PPO trajectories for one scenario: factory power of 385 kW,
+   recorded on 21/11/2018 at 11:30, and an assumed 20 t coil.
+2. render_with_isaac_sim() builds the 36m x 22m x 14m hall in OpenUSD and captures the frames.
+3. It is meant to save a GIF, PNG keyframes and metadata to $OUT.
 """
 
 from __future__ import annotations

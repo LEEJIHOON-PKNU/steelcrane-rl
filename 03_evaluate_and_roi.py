@@ -445,7 +445,7 @@ def main(ckpt: Path, out_file: Path, gpu_util_report: dict | None = None) -> Non
     )
     if isaac_sim_meta:
         print(
-            f"Loaded NVIDIA Isaac Sim verification metadata: {isaac_sim_meta.get('engine', 'Isaac Sim')} "
+            f"Loaded Isaac Sim render metadata: {isaac_sim_meta.get('engine', 'Isaac Sim')} "
             f"(LQR={isaac_sim_meta.get('frames_lqr', 0)}f, PPO={isaac_sim_meta.get('frames_ppo', 0)}f)"
         )
 

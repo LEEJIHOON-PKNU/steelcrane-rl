@@ -1,4 +1,4 @@
-"""Step 2: Isaac-Lab-style GPU-native PPO training on a single CUDA GPU.
+"""Step 2: PPO training in our own PyTorch simulator (steel_crane_env.py), on a single CUDA GPU.
 
 Trains one policy on the January-September 2018 factory profiles, with domain randomisation and
 with the energy and peak-cap terms in the reward. October is used to validate it.
