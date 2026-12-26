@@ -49,6 +49,14 @@ python 02_train_ppo_gpu.py \
 - 점수는 학습 중 10월 검증 데이터 8,192회에서 34초 안에 500kW를 넘기지 않고 이송을 끝낸 비율입니다. 표본이 달라 위 공개 모델의 검증 점수(20,480회·40,960회)와 직접 비교할 수 없습니다.
 - 11~12월 테스트는 모델을 고르는 데 쓰지 않았고, 고른 모델마다 `03_evaluate_and_roi.py`를 한 번씩 실행했습니다. 결과는 [README](README.md)에 있습니다.
 
+## 출발 대기 규칙 평가
+
+```bash
+python -X utf8 07_evaluate_wait_rule.py --ckpt outputs/train/focus4[4-7]/focus4?_best.pt
+```
+
+기준값(240~480kW, 대기 없음)별 결과를 `outputs/wait_rule.json`에 저장합니다. 기준값은 10월 검증 데이터로만 고릅니다.
+
 ## 메모리가 8GB인 GPU
 
 환경 수를 줄여서 실행합니다. RTX 5060에서 짧은 구간 실행을 확인했습니다.
