@@ -78,11 +78,11 @@
       "bore_radius": 0.4
     },
     "coil_centre": {
-      "steps_checked": 1215,
+      "steps_checked": 1234,
       "largest_distance_to_simulator_m": 0.0
     }
   },
-  "light_gain": 1.502,
+  "light_gain": 1.476,
   "subframes": 16,
   "drawn_at_px": 2160,
   "camera": {
@@ -104,8 +104,8 @@
     "goal": 2.082
   },
   "seconds_per_frame": {
-    "lqr": 0.518,
-    "ppo": 0.519
+    "lqr": 0.511,
+    "ppo": 0.514
   },
   "resolution": [
     1080,
@@ -118,16 +118,16 @@
       "frames": 633,
       "fps": 20,
       "duration_s": 31.65,
-      "bytes": 5945142,
+      "bytes": 5939125,
       "crf": 30,
       "keyframe_every": 10,
       "psnr_db_min_mean": [
         30.97,
-        32.11
+        32.13
       ],
       "psnr_db_ropes_and_coil_min_mean": [
-        26.49,
-        29.45
+        26.68,
+        29.48
       ],
       "edge_strength_ropes_and_coil_min_mean": [
         1.05,
@@ -143,26 +143,26 @@
         "every_frame_shows_its_step": true,
         "size": true
       },
-      "sha256": "620d7a32b90ac46e738bc9a6e9b9c1a3e25933003e1ab2523f9f4045efa39350",
+      "sha256": "d164c65d51192b10e55cc67909a3d7f3a1907263ad330f41d8a54070a471caa3",
       "still": "isaac_lqr.jpg",
       "still_step": 226,
       "still_time_s": 11.3
     },
     "ppo": {
       "file": "isaac_ppo.mp4",
-      "frames": 582,
+      "frames": 601,
       "fps": 20,
-      "duration_s": 29.1,
-      "bytes": 5484660,
+      "duration_s": 30.05,
+      "bytes": 5712116,
       "crf": 30,
       "keyframe_every": 10,
       "psnr_db_min_mean": [
-        30.45,
-        32.14
+        29.7,
+        32.1
       ],
       "psnr_db_ropes_and_coil_min_mean": [
-        26.89,
-        29.23
+        26.76,
+        29.36
       ],
       "edge_strength_ropes_and_coil_min_mean": [
         1.04,
@@ -178,34 +178,34 @@
         "every_frame_shows_its_step": true,
         "size": true
       },
-      "sha256": "f82ad145548ffdd7bd66c6af300fb3b642677a54c713912f08b3d81d6b7c726c",
+      "sha256": "1da1f885563ceafd53225006c625e5a589e6cc480310e648855bd4e7a546c2b1",
       "still": "isaac_ppo.jpg",
-      "still_step": 284,
-      "still_time_s": 14.2
+      "still_step": 253,
+      "still_time_s": 12.65
     }
   },
   "motion_source": "SteelCrane PyTorch simulator, replayed step by step as object poses (PhysX does not compute the dynamics)",
   "cutaway": "the near-side columns and runway are left out so that they do not hide the coil and its ropes",
-  "model_name": "run2_focus_it313_ema",
-  "model_sha256": "f75a440da946eb2a005c03655bf1cb4db947687c7467d0d30b9a0a490cec1c6f",
+  "model_name": "focus46_best",
+  "model_sha256": "2de482851a4a8691842cefaaafcf20f50a9bde999768065ddf74bd10b762befa",
   "model": {
-    "iter": 313,
-    "total_steps": 656408576,
+    "iter": 700,
+    "total_steps": 1468006400,
     "width": 384,
     "depth": 2,
     "val_metrics": {
-      "all_share_pct": 97.17,
-      "high_load_share_pct": 69.59,
-      "mid_share_pct": 95.32,
-      "success_pct": 97.71,
-      "collision_pct": 0.02,
-      "timeout_pct": 2.27,
-      "mean_time_s": 22.6,
-      "max_sway_deg": 6.71,
-      "breach_pct": 1.59,
-      "high_load_breach_pct": 17.26,
-      "high_load_delivered_pct": 75.43,
-      "composite": 187.12
+      "all_share_pct": 97.25,
+      "high_load_share_pct": 70.78,
+      "mid_share_pct": 96.63,
+      "success_pct": 98.27,
+      "collision_pct": 0.06,
+      "timeout_pct": 1.67,
+      "mean_time_s": 23.21,
+      "max_sway_deg": 6.61,
+      "breach_pct": 1.54,
+      "high_load_breach_pct": 16.73,
+      "high_load_delivered_pct": 81.81,
+      "composite": 187.95
     }
   },
   "same_model_as_page": true,
@@ -262,15 +262,15 @@
       "summary": {
         "success": true,
         "collided": false,
-        "cycle_s": 27.6,
-        "max_sway_deg": 6.13,
-        "min_clear_m": 0.86,
-        "peak_crane_kw": 112.1,
-        "peak_total_kw": 497.1,
+        "cycle_s": 28.55,
+        "max_sway_deg": 5.84,
+        "min_clear_m": 0.71,
+        "peak_crane_kw": 113.2,
+        "peak_total_kw": 498.2,
         "peak_breached": false,
-        "net_kwh": 0.3987,
-        "regen_kwh": 0.2164,
-        "cost_krw": 113.7
+        "net_kwh": 0.3619,
+        "regen_kwh": 0.1943,
+        "cost_krw": 106.4
       },
       "same_length_as_page": true,
       "max_gap_to_page_m": 0.0
