@@ -1,0 +1,116 @@
+{
+ "val None": {
+  "episodes": 262144,
+  "collisions": 68,
+  "all_share_pct": 97.111,
+  "high_episodes": 6016.0,
+  "high_share_pct": 68.812,
+  "mean_time_s": 23.134,
+  "max_sway_deg": 6.553,
+  "braked_pct": 0.0
+ },
+ "val (0.2, 1.0)": {
+  "episodes": 262144,
+  "collisions": 22,
+  "all_share_pct": 97.105,
+  "high_episodes": 6016.0,
+  "high_share_pct": 68.625,
+  "mean_time_s": 23.139,
+  "max_sway_deg": 6.557,
+  "braked_pct": 0.917
+ },
+ "val (0.3, 1.0)": {
+  "episodes": 262144,
+  "collisions": 16,
+  "all_share_pct": 97.084,
+  "high_episodes": 6016.0,
+  "high_share_pct": 68.405,
+  "mean_time_s": 23.146,
+  "max_sway_deg": 6.562,
+  "braked_pct": 1.478
+ },
+ "val (0.5, 1.0)": {
+  "episodes": 262144,
+  "collisions": 6,
+  "all_share_pct": 96.934,
+  "high_episodes": 6016.0,
+  "high_share_pct": 67.042,
+  "mean_time_s": 23.189,
+  "max_sway_deg": 6.588,
+  "braked_pct": 4.375
+ },
+ "val (0.2, 2.0)": {
+  "episodes": 262144,
+  "collisions": 4,
+  "all_share_pct": 97.106,
+  "high_episodes": 6016.0,
+  "high_share_pct": 68.634,
+  "mean_time_s": 23.154,
+  "max_sway_deg": 6.552,
+  "braked_pct": 4.755
+ },
+ "val (0.3, 2.0)": {
+  "episodes": 262144,
+  "collisions": 2,
+  "all_share_pct": 97.085,
+  "high_episodes": 6016.0,
+  "high_share_pct": 68.447,
+  "mean_time_s": 23.176,
+  "max_sway_deg": 6.551,
+  "braked_pct": 7.837
+ },
+ "val (0.5, 2.0)": {
+  "episodes": 262144,
+  "collisions": 1,
+  "all_share_pct": 96.928,
+  "high_episodes": 6016.0,
+  "high_share_pct": 67.125,
+  "mean_time_s": 23.264,
+  "max_sway_deg": 6.562,
+  "braked_pct": 18.159
+ },
+ "chosen": [
+  0.3,
+  2.0
+ ],
+ "test None hold=False": {
+  "episodes": 262144,
+  "collisions": 69,
+  "all_share_pct": 97.97,
+  "high_episodes": 4139.0,
+  "high_share_pct": 68.265,
+  "mean_time_s": 22.895,
+  "max_sway_deg": 6.597,
+  "braked_pct": 0.0
+ },
+ "test (0.3, 2.0) hold=False": {
+  "episodes": 262144,
+  "collisions": 19,
+  "all_share_pct": 97.967,
+  "high_episodes": 4139.0,
+  "high_share_pct": 68.084,
+  "mean_time_s": 22.934,
+  "max_sway_deg": 6.594,
+  "braked_pct": 7.717
+ },
+ "test None hold=True": {
+  "episodes": 262144,
+  "collisions": 70,
+  "all_share_pct": 99.642,
+  "high_episodes": 4139.0,
+  "high_share_pct": 94.733,
+  "mean_time_s": 22.888,
+  "max_sway_deg": 6.612,
+  "braked_pct": 0.0
+ },
+ "test (0.3, 2.0) hold=True": {
+  "episodes": 262144,
+  "collisions": 12,
+  "all_share_pct": 99.636,
+  "high_episodes": 4139.0,
+  "high_share_pct": 94.504,
+  "mean_time_s": 22.922,
+  "max_sway_deg": 6.609,
+  "braked_pct": 7.515
+ }
+}

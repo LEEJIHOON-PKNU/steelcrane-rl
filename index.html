@@ -469,6 +469,9 @@
     padding: 18px 22px;
     overflow-x: auto;
   }
+  .fleet { margin-top: 16px; }
+  .fleet p { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .fleet tr.pick td { font-weight: 800; color: var(--cyan); }
   .card-title {
     font-size: 15.5px;
     font-weight: 800;
@@ -618,6 +621,23 @@
   <section class="table-card">
     <h2 class="card-title">핵심 성능 비교 (광양 대우스틸 미학습 11월–12월 2,048회)</h2>
     <table id="summary-table"></table>
+  </section>
+
+  <section class="table-card fleet">
+    <h2 class="card-title">크레인 4대를 두 달 동안 운영하면 (11월–12월, 이송 23,424회)</h2>
+    <table>
+      <thead><tr><th>운영 방식</th><th>고부하 성공률</th><th>상한 초과 시간</th><th>최고 총전력</th><th>평균 대기</th><th>최장 대기</th></tr></thead>
+      <tbody>
+      <tr><td>기존 LQR, 요청 즉시 출발</td><td>10.1%</td><td>264.8분</td><td>994kW</td><td>0.0분</td><td>1분</td></tr>
+      <tr><td>기존 LQR + 280kW 이상 대기 + 한 대씩</td><td>98.5%</td><td>12.8분</td><td>578kW</td><td>7.3분</td><td>245분</td></tr>
+      <tr><td>AI, 요청 즉시 출발</td><td>59.6%</td><td>128.3분</td><td>1,104kW</td><td>0.0분</td><td>1분</td></tr>
+      <tr><td>AI + 440kW 이상 대기</td><td>58.1%</td><td>46.8분</td><td>1,200kW</td><td>0.3분</td><td>105분</td></tr>
+      <tr class="pick"><td>AI + 440kW 이상 대기 + 한 대씩</td><td>94.9%</td><td>0.9분</td><td>740kW</td><td>0.4분</td><td>105분</td></tr>
+      </tbody>
+    </table>
+    <p>고부하 성공률은 공장 전력 320kW 이상일 때 들어온 요청 1,484회 중, 4대의 전력을 합쳐 500kW를 넘지 않고 출발 후 34초 안에 끝낸 비율입니다.
+    대기만 하면 기다리던 크레인이 한꺼번에 출발해 최고 전력이 오히려 올라갑니다. 한 대씩 움직여야 효과가 납니다.
+    AI는 새로 학습한 시드 44–47의 평균이며, 위 화면과 표의 AI(시드 42)와는 다른 모델입니다.</p>
   </section>
 </div>
 

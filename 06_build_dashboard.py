@@ -46,6 +46,45 @@ ISAAC_MEDIA = "isaac_video"  # folder next to the page, from which the browser l
 ISAAC_FILES = ("isaac_lqr.mp4", "isaac_ppo.mp4", "isaac_lqr.jpg", "isaac_ppo.jpg", "render_meta.json")
 
 
+FLEET_FILE = PROJECT_DIR / "results" / "fleet.json"  # written by 08_simulate_fleet.py
+FLEET_ROWS = (
+    ("lqr", "기존 LQR, 요청 즉시 출발"),
+    ("lqr+hold+one_at_a_time", "기존 LQR + 280kW 이상 대기 + 한 대씩"),
+    ("ai", "AI, 요청 즉시 출발"),
+    ("ai+hold", "AI + 440kW 이상 대기"),
+    ("ai+hold+one_at_a_time", "AI + 440kW 이상 대기 + 한 대씩"),
+)
+
+
+def fleet_section() -> str:
+    """Static table of the four-crane simulation; empty while step 8 has not been run."""
+    if not FLEET_FILE.is_file():
+        return ""
+    data = json.loads(FLEET_FILE.read_text(encoding="utf-8"))
+    rows = []
+    for key, label in FLEET_ROWS:
+        m = data[key]["mean"]
+        rows.append(
+            f'      <tr{" class=" + chr(34) + "pick" + chr(34) if key == FLEET_ROWS[-1][0] else ""}><td>{label}</td>'
+            f'<td>{m["high_share_pct"]:.1f}%</td><td>{m["over_cap_s"] / 60:.1f}분</td><td>{m["max_total_kw"]:,.0f}kW</td>'
+            f'<td>{m["delay_mean_min"]:.1f}분</td><td>{m["delay_max_min"]:.0f}분</td></tr>'
+        )
+    n = data["ai"]["mean"]
+    return f"""
+  <section class="table-card fleet">
+    <h2 class="card-title">크레인 4대를 두 달 동안 운영하면 (11월–12월, 이송 {n["requests"]:,.0f}회)</h2>
+    <table>
+      <thead><tr><th>운영 방식</th><th>고부하 성공률</th><th>상한 초과 시간</th><th>최고 총전력</th><th>평균 대기</th><th>최장 대기</th></tr></thead>
+      <tbody>
+{chr(10).join(rows)}
+      </tbody>
+    </table>
+    <p>고부하 성공률은 공장 전력 320kW 이상일 때 들어온 요청 {n["high_requests"]:,.0f}회 중, 4대의 전력을 합쳐 500kW를 넘지 않고 출발 후 34초 안에 끝낸 비율입니다.
+    대기만 하면 기다리던 크레인이 한꺼번에 출발해 최고 전력이 오히려 올라갑니다. 한 대씩 움직여야 효과가 납니다.
+    AI는 새로 학습한 시드 44–47의 평균이며, 위 화면과 표의 AI(시드 42)와는 다른 모델입니다.</p>
+  </section>"""
+
+
 HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -517,6 +556,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 18px 22px;
     overflow-x: auto;
   }
+  .fleet { margin-top: 16px; }
+  .fleet p { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .fleet tr.pick td { font-weight: 800; color: var(--cyan); }
   .card-title {
     font-size: 15.5px;
     font-weight: 800;
@@ -667,6 +709,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <h2 class="card-title">핵심 성능 비교 (광양 대우스틸 미학습 11월–12월 2,048회)</h2>
     <table id="summary-table"></table>
   </section>
+__FLEET_SECTION__
 </div>
 
 <script id="appDataJson" type="application/json">__APP_DATA_JSON__</script>
@@ -1590,7 +1633,7 @@ def sanitize_eval_bundle(ev: dict[str, Any]) -> dict[str, Any]:
 
 def compile_html(payload: dict[str, Any], out_path: Path) -> tuple[int, str]:
     json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    html = HTML_TEMPLATE.replace("__APP_DATA_JSON__", json_str)
+    html = HTML_TEMPLATE.replace("__FLEET_SECTION__", fleet_section()).replace("__APP_DATA_JSON__", json_str)
     out_path.write_text(html, encoding="utf-8")
     return out_path.stat().st_size, html
 

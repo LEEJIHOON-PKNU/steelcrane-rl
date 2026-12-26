@@ -57,6 +57,15 @@ python -X utf8 07_evaluate_wait_rule.py --ckpt outputs/train/focus4[4-7]/focus4?
 
 기준값(240~480kW, 대기 없음)별 결과를 `outputs/wait_rule.json`에 저장합니다. 기준값은 10월 검증 데이터로만 고릅니다.
 
+## 4대 운영 시뮬레이션과 충돌 방지 안전장치 평가
+
+```bash
+python -X utf8 08_simulate_fleet.py --ckpt outputs/train/focus4[4-7]/focus4?_best.pt --out results/fleet.json
+python -X utf8 09_evaluate_interlock.py --ckpt outputs/train/focus4[4-7]/focus4?_best.pt --out results/interlock.json
+```
+
+`06_build_dashboard.py`는 `results/fleet.json`을 읽어 페이지 아래쪽의 4대 운영 표를 만듭니다. 공개된 결과(`07`–`09`)는 모두 [`results/`](results)에 있습니다.
+
 ## 메모리가 8GB인 GPU
 
 환경 수를 줄여서 실행합니다. RTX 5060에서 짧은 구간 실행을 확인했습니다.
