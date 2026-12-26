@@ -2,6 +2,7 @@ data/
 outputs/
 *.npz
 *.pt
+!models/*.pt
 *.onnx
 __pycache__/
 *.pyc
